@@ -13,7 +13,7 @@ set(GH "https://github.com")
 
 # 1. MinHook
 FetchContent_Declare(
-    minhook
+    minhook_src
     GIT_REPOSITORY "${GH}/TsudaKageyu/minhook.git"
     GIT_TAG        v1.3.3
 )
@@ -39,9 +39,19 @@ FetchContent_Declare(
     GIT_TAG        v5.4.6
 )
 
-FetchContent_MakeAvailable(minhook json sol2 lua_src)
+FetchContent_MakeAvailable(minhook_src json sol2 lua_src)
 
-# Собираем Lua как статическую библиотеку (исключая lua.c, luac.c и onelua.c)
+# Собираем MinHook вручную из исходников
+add_library(minhook STATIC
+    "${minhook_src_SOURCE_DIR}/src/buffer.c"
+    "${minhook_src_SOURCE_DIR}/src/hook.c"
+    "${minhook_src_SOURCE_DIR}/src/trampoline.c"
+    "${minhook_src_SOURCE_DIR}/src/hde/hde32.c"
+    "${minhook_src_SOURCE_DIR}/src/hde/hde64.c"
+)
+target_include_directories(minhook PUBLIC "${minhook_src_SOURCE_DIR}/include")
+
+# Собираем Lua как статическую библиотеку
 file(GLOB LUA_SOURCES "${lua_src_SOURCE_DIR}/*.c")
 list(REMOVE_ITEM LUA_SOURCES 
     "${lua_src_SOURCE_DIR}/lua.c" 
@@ -59,10 +69,7 @@ add_library(PrismLoader SHARED
 
 set_target_properties(PrismLoader PROPERTIES OUTPUT_NAME "XInput9_1_0")
 
-target_include_directories(PrismLoader PRIVATE 
-    src
-    "${minhook_SOURCE_DIR}/include"
-)
+target_include_directories(PrismLoader PRIVATE src)
 
 target_link_libraries(PrismLoader PRIVATE 
     minhook 
