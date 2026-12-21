@@ -9,31 +9,33 @@ include(FetchContent)
 set(JSON_BuildTests OFF CACHE INTERNAL "")
 set(SOL2_BUILD_LUA OFF CACHE INTERNAL "")
 
+set(GH "https://github.com")
+
 # 1. MinHook
 FetchContent_Declare(
     minhook
-    GIT_REPOSITORY https://github.com
+    GIT_REPOSITORY "${GH}/TsudaKageyu/minhook.git"
     GIT_TAG        v1.3.3
 )
 
 # 2. nlohmann_json
 FetchContent_Declare(
     json
-    GIT_REPOSITORY https://github.com
+    GIT_REPOSITORY "${GH}/nlohmann/json.git"
     GIT_TAG        v3.11.3
 )
 
 # 3. Sol2
 FetchContent_Declare(
     sol2
-    GIT_REPOSITORY https://github.com
+    GIT_REPOSITORY "${GH}/ThePhD/sol2.git"
     GIT_TAG        v3.3.0
 )
 
 # 4. Lua 5.4
 FetchContent_Declare(
     lua_src
-    GIT_REPOSITORY https://github.com
+    GIT_REPOSITORY "${GH}/lua/lua.git"
     GIT_TAG        v5.4.6
 )
 
