@@ -41,9 +41,13 @@ FetchContent_Declare(
 
 FetchContent_MakeAvailable(minhook json sol2 lua_src)
 
-# Собираем Lua как статическую библиотеку
+# Собираем Lua как статическую библиотеку (исключая lua.c, luac.c и onelua.c)
 file(GLOB LUA_SOURCES "${lua_src_SOURCE_DIR}/*.c")
-list(REMOVE_ITEM LUA_SOURCES "${lua_src_SOURCE_DIR}/lua.c" "${lua_src_SOURCE_DIR}/luac.c")
+list(REMOVE_ITEM LUA_SOURCES 
+    "${lua_src_SOURCE_DIR}/lua.c" 
+    "${lua_src_SOURCE_DIR}/luac.c"
+    "${lua_src_SOURCE_DIR}/onelua.c"
+)
 add_library(lua STATIC ${LUA_SOURCES})
 target_include_directories(lua PUBLIC ${lua_src_SOURCE_DIR})
 
@@ -55,5 +59,14 @@ add_library(PrismLoader SHARED
 
 set_target_properties(PrismLoader PROPERTIES OUTPUT_NAME "XInput9_1_0")
 
-target_include_directories(PrismLoader PRIVATE src)
-target_link_libraries(PrismLoader PRIVATE minhook nlohmann_json::nlohmann_json sol2::sol2 lua)
+target_include_directories(PrismLoader PRIVATE 
+    src
+    "${minhook_SOURCE_DIR}/include"
+)
+
+target_link_libraries(PrismLoader PRIVATE 
+    minhook 
+    nlohmann_json::nlohmann_json 
+    sol2::sol2 
+    lua
+)
