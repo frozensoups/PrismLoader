@@ -1,5 +1,1 @@
 LIBRARY XInput9_1_0
-EXPORTS
-    XInputGetState=C:\Windows\System32\XInput9_1_0.XInputGetState @1
-    XInputSetState=C:\Windows\System32\XInput9_1_0.XInputSetState @2
-    XInputGetCapabilities=C:\Windows\System32\XInput9_1_0.XInputGetCapabilities @3
