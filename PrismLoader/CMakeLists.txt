@@ -35,8 +35,6 @@ add_library(lua STATIC ${LUA_SOURCES})
 target_include_directories(lua PUBLIC ${lua_src_SOURCE_DIR})
 
 file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/miniz_export.h" "#define MINIZ_EXPORT\n")
-add_library(miniz STATIC "${miniz_src_SOURCE_DIR}/miniz.c")
-file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/miniz_export.h" "#define MINIZ_EXPORT\n")
 add_library(miniz STATIC
     "${miniz_src_SOURCE_DIR}/miniz.c"
     "${miniz_src_SOURCE_DIR}/miniz_tdef.c"
@@ -44,7 +42,6 @@ add_library(miniz STATIC
     "${miniz_src_SOURCE_DIR}/miniz_zip.c"
 )
 target_include_directories(miniz PUBLIC "${miniz_src_SOURCE_DIR}" "${CMAKE_CURRENT_BINARY_DIR}")
-
 
 add_library(PrismLoader SHARED
     src/main.cpp
