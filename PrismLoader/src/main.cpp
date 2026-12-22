@@ -60,7 +60,7 @@ void InitVersionProxy() {
     g_RealVersionDll = LoadLibraryA((std::string(sysDir) + "\\version.dll").c_str());
 }
 
-// --- 2. ГЛОБАЛЬНЫЕ СОСТОЯНИЯ И ПРЕДВАРИТЕЛЬНЫЕ ОБЪЯВЛЕНИЯ ---
+// --- 2. ГЛОБАЛЬНЫЕ СОСТОЯНИЯ И БЕЗОПАСНЫЙ ДЕСТРУКТОР МОДОВ ---
 struct LoadedMod {
     std::string name;
     std::string version;
@@ -70,6 +70,17 @@ struct LoadedMod {
     std::vector<std::pair<int, sol::protected_function>> keyCallbacks;
     std::vector<sol::protected_function> tickCallbacks;
     std::vector<std::pair<std::string, sol::protected_function>> uiWindows;
+
+    LoadedMod() = default;
+    LoadedMod(LoadedMod&&) noexcept = default;
+    LoadedMod& operator=(LoadedMod&&) noexcept = default;
+
+    ~LoadedMod() {
+        keyCallbacks.clear();
+        tickCallbacks.clear();
+        uiWindows.clear();
+        lua.reset();
+    }
 };
 
 static std::vector<LoadedMod> g_Mods;
@@ -86,9 +97,21 @@ static char g_ApiKeyBuf[256] = "";
 static char g_AiModName[64] = "ai_decor_mod";
 static char g_AiPrompt[1024] = "Create an editor decor window with preset styles (Modern, Glow, Tech) and a button to place decorative objects.";
 static std::string g_AiStatus = "Ready (Pollinations.AI)";
+static std::mutex g_StatusMutex;
 static std::atomic<bool> g_AiBusy{false};
+static std::atomic<bool> g_NeedReload{false};
 
 void ReloadAllMods();
+
+void SetAiStatus(const std::string& s) {
+    std::lock_guard<std::mutex> lock(g_StatusMutex);
+    g_AiStatus = s;
+}
+
+std::string GetAiStatus() {
+    std::lock_guard<std::mutex> lock(g_StatusMutex);
+    return g_AiStatus;
+}
 
 void PrismLog(const std::string& msg) {
     std::lock_guard<std::mutex> lock(g_LogMutex);
@@ -100,7 +123,7 @@ void PrismLog(const std::string& msg) {
 struct AiConfig {
     std::wstring host = L"gen.pollinations.ai";
     std::wstring path = L"/v1/chat/completions";
-    std::string model = "openai/gpt-5.4-nano";
+    std::string model = "openai-fast";
     std::string apiKey = "";
 };
 
@@ -114,7 +137,8 @@ void SaveAiConfig(const AiConfig& cfg) {
         {"ai_model", cfg.model},
         {"api_key", cfg.apiKey}
     };
-    std::ofstream("prism/config.json") << j.dump(4);
+    std::ofstream out("prism/config.json", std::ios::trunc);
+    if (out) out << j.dump(4);
 }
 
 AiConfig LoadAiConfig() {
@@ -131,10 +155,12 @@ AiConfig LoadAiConfig() {
         std::string p = j.value("ai_path", "/v1/chat/completions");
         cfg.host = std::wstring(h.begin(), h.end());
         cfg.path = std::wstring(p.begin(), p.end());
-        cfg.model = j.value("ai_model", "openai/gpt-5.4-nano");
+        cfg.model = j.value("ai_model", "openai-fast");
         cfg.apiKey = j.value("api_key", "");
         strncpy_s(g_ApiKeyBuf, cfg.apiKey.c_str(), sizeof(g_ApiKeyBuf) - 1);
-    } catch (...) {}
+    } catch (...) {
+        SaveAiConfig(cfg);
+    }
     return cfg;
 }
 
@@ -149,7 +175,7 @@ std::string CleanMarkdownLua(std::string raw) {
     return raw;
 }
 
-std::string AskPollinationsAI(const std::string& userPrompt) {
+std::string AskPollinationsAI(const std::string& userPrompt, std::string& outError) {
     AiConfig cfg = LoadAiConfig();
 
     std::string sysPrompt =
@@ -174,13 +200,13 @@ std::string AskPollinationsAI(const std::string& userPrompt) {
     std::string payload = body.dump();
 
     HINTERNET hSession = WinHttpOpen(L"PrismLoader/0.3", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
-    if (!hSession) return "";
+    if (!hSession) { outError = "WinHttpOpen failed"; return ""; }
 
     HINTERNET hConnect = WinHttpConnect(hSession, cfg.host.c_str(), INTERNET_DEFAULT_HTTPS_PORT, 0);
-    if (!hConnect) { WinHttpCloseHandle(hSession); return ""; }
+    if (!hConnect) { WinHttpCloseHandle(hSession); outError = "WinHttpConnect failed"; return ""; }
 
     HINTERNET hRequest = WinHttpOpenRequest(hConnect, L"POST", cfg.path.c_str(), nullptr, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE);
-    if (!hRequest) { WinHttpCloseHandle(hConnect); WinHttpCloseHandle(hSession); return ""; }
+    if (!hRequest) { WinHttpCloseHandle(hConnect); WinHttpCloseHandle(hSession); outError = "WinHttpOpenRequest failed"; return ""; }
 
     std::wstring headers = L"Content-Type: application/json\r\n";
     if (!cfg.apiKey.empty()) {
@@ -208,18 +234,30 @@ std::string AskPollinationsAI(const std::string& userPrompt) {
     WinHttpCloseHandle(hConnect);
     WinHttpCloseHandle(hSession);
 
+    if (responseStr.empty()) {
+        outError = "Empty server response (check internet or API key)";
+        return "";
+    }
+
     try {
         json respJson = json::parse(responseStr);
+        if (respJson.contains("error")) {
+            if (respJson["error"].is_object())
+                outError = respJson["error"].value("message", "API Error");
+            else
+                outError = respJson["error"].dump();
+            return "";
+        }
         if (respJson.contains("choices") && !respJson["choices"].empty()) {
             std::string code = respJson["choices"][0]["message"]["content"].get<std::string>();
             return CleanMarkdownLua(code);
         }
+        outError = "Unexpected API response: " + responseStr.substr(0, 140);
+        return "";
     } catch (...) {
-        if (!responseStr.empty() && responseStr[0] != '{') {
-            return CleanMarkdownLua(responseStr);
-        }
+        outError = "Server error: " + responseStr.substr(0, 140);
+        return "";
     }
-    return "";
 }
 
 // --- 4. УПАКОВКА / РАСПАКОВКА .PRSM ---
@@ -424,7 +462,7 @@ void RegisterPrismApi(LoadedMod& mod) {
     localFile.set_function("write", [](const std::string& p, const std::string& content) -> bool {
         fs::path fp(p);
         if (fp.has_parent_path()) fs::create_directories(fp.parent_path());
-        std::ofstream f(fp);
+        std::ofstream f(fp, std::ios::trunc);
         if (!f) return false;
         f << content;
         return true;
@@ -437,7 +475,7 @@ void RegisterPrismApi(LoadedMod& mod) {
     localFile.set_function("write_json", [](const std::string& p, sol::object tbl) -> bool {
         fs::path fp(p);
         if (fp.has_parent_path()) fs::create_directories(fp.parent_path());
-        std::ofstream f(fp);
+        std::ofstream f(fp, std::ios::trunc);
         if (!f) return false;
         f << LuaToJson(tbl).dump(4);
         return true;
@@ -507,6 +545,9 @@ void ReloadAllMods() {
 
     for (const auto& entry : fs::directory_iterator(modsDir)) {
         if (entry.is_directory()) {
+            // Папки _src пропускаем при загрузке, если рядом уже лежит собранный .prsm
+            std::string dirName = entry.path().filename().string();
+            if (dirName.size() > 4 && dirName.substr(dirName.size() - 4) == "_src") continue;
             LoadSingleModFromDir(entry.path());
         } else if (entry.is_regular_file() && entry.path().extension() == ".prsm") {
             fs::path unpacked = cacheDir / entry.path().stem();
@@ -520,12 +561,14 @@ void ReloadAllMods() {
 
 void BuildModWithAIAsync(std::string modId, std::string prompt) {
     if (g_AiBusy.exchange(true)) return;
-    g_AiStatus = "Generating via Pollinations.AI...";
+    SetAiStatus("Generating via Pollinations.AI...");
 
     std::thread([modId, prompt]() {
-        std::string luaCode = AskPollinationsAI(prompt);
+        std::string apiErr;
+        std::string luaCode = AskPollinationsAI(prompt, apiErr);
         if (luaCode.empty()) {
-            g_AiStatus = "Error: Empty response (check API key in config.json).";
+            SetAiStatus("Error: " + apiErr);
+            PrismLog("[AI Builder] Error: " + apiErr);
             g_AiBusy = false;
             return;
         }
@@ -539,16 +582,16 @@ void BuildModWithAIAsync(std::string modId, std::string prompt) {
             {"description", prompt},
             {"entry", "main.lua"}
         };
-        std::ofstream(devDir / "mod.json") << manifest.dump(4);
-        std::ofstream(devDir / "main.lua") << luaCode;
+        std::ofstream(devDir / "mod.json", std::ios::trunc) << manifest.dump(4);
+        std::ofstream(devDir / "main.lua", std::ios::trunc) << luaCode;
 
         fs::path outPrsm = fs::path("prism/mods") / (modId + ".prsm");
         if (PackPrsm(devDir, outPrsm)) {
-            g_AiStatus = "Success! Built " + outPrsm.string();
+            SetAiStatus("Success! Built " + outPrsm.string());
             PrismLog("[AI Builder] Successfully built " + outPrsm.string());
-            ReloadAllMods();
+            g_NeedReload = true;
         } else {
-            g_AiStatus = "Error packing .prsm file.";
+            SetAiStatus("Error packing .prsm file.");
         }
         g_AiBusy = false;
     }).detach();
@@ -584,6 +627,10 @@ BOOL WINAPI Hooked_wglSwapBuffers(HDC hdc) {
     }
 
     if (g_ImGuiInitialized) {
+        if (g_NeedReload.exchange(false)) {
+            ReloadAllMods();
+        }
+
         ImGui_ImplOpenGL3_NewFrame();
         ImGui_ImplWin32_NewFrame();
         ImGui::NewFrame();
@@ -605,17 +652,21 @@ BOOL WINAPI Hooked_wglSwapBuffers(HDC hdc) {
                     }
 
                     if (ImGui::BeginTabItem("AI Mod Builder")) {
-                        if (ImGui::InputText("Pollinations API Key", g_ApiKeyBuf, sizeof(g_ApiKeyBuf), ImGuiInputTextFlags_Password)) {
+                        ImGui::InputText("Pollinations Key", g_ApiKeyBuf, sizeof(g_ApiKeyBuf), ImGuiInputTextFlags_Password);
+                        ImGui::SameLine();
+                        if (ImGui::Button("Save Key")) {
                             AiConfig cfg = LoadAiConfig();
                             cfg.apiKey = g_ApiKeyBuf;
                             SaveAiConfig(cfg);
+                            SetAiStatus("API Key saved to prism/config.json!");
                         }
                         ImGui::InputText("Mod ID", g_AiModName, sizeof(g_AiModName));
                         ImGui::InputTextMultiline("Prompt", g_AiPrompt, sizeof(g_AiPrompt), ImVec2(-1, 130));
                         if (!g_AiBusy && ImGui::Button("Generate & Build .prsm", ImVec2(200, 32))) {
                             BuildModWithAIAsync(g_AiModName, g_AiPrompt);
                         }
-                        ImGui::TextWrapped("Status: %s", g_AiStatus.c_str());
+                        std::string curStatus = GetAiStatus();
+                        ImGui::TextWrapped("Status: %s", curStatus.c_str());
                         ImGui::EndTabItem();
                     }
 
