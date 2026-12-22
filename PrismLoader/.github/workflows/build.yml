@@ -14,10 +14,10 @@ jobs:
 
     steps:
     - uses: actions/checkout@v4
-
+      
     - name: Configure CMake
-      run: cmake -B build -A x64
-
+      run: cmake -S PrismLoader -B build -A x64 -DCMAKE_POLICY_VERSION_MINIMUM=3.5
+      
     - name: Build version.dll
       run: cmake --build build --config Release
 
