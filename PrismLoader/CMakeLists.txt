@@ -3,13 +3,12 @@ project(PrismLoader VERSION 0.2.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_POLICY_VERSION_MINIMUM 3.5 CACHE STRING "" FORCE)
 
 include(FetchContent)
 
 set(JSON_BuildTests OFF CACHE INTERNAL "")
 set(SOL2_BUILD_LUA OFF CACHE INTERNAL "")
-set(BUILD_EXAMPLES OFF CACHE INTERNAL "")
-set(BUILD_TESTS OFF CACHE INTERNAL "")
 
 set(GH "https://github.com")
 
@@ -17,7 +16,7 @@ FetchContent_Declare(minhook_src GIT_REPOSITORY "${GH}/TsudaKageyu/minhook.git" 
 FetchContent_Declare(json GIT_REPOSITORY "${GH}/nlohmann/json.git" GIT_TAG v3.11.3)
 FetchContent_Declare(sol2 GIT_REPOSITORY "${GH}/ThePhD/sol2.git" GIT_TAG v3.3.0)
 FetchContent_Declare(lua_src GIT_REPOSITORY "${GH}/lua/lua.git" GIT_TAG v5.4.6)
-FetchContent_Declare(miniz_src GIT_REPOSITORY "${GH}/richgel999/miniz.git" GIT_TAG 3.0.2)
+FetchContent_Declare(miniz_src GIT_REPOSITORY "${GH}/richgel999/miniz.git" GIT_TAG 3.0.2 SOURCE_SUBDIR non_existent_dir)
 
 FetchContent_MakeAvailable(minhook_src json sol2 lua_src miniz_src)
 
