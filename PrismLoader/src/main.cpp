@@ -85,7 +85,7 @@ struct LoadedMod {
 
 static std::vector<LoadedMod> g_Mods;
 static std::mutex g_ModsMutex;
-static std::vector<std::string> g_Logs;
+static std::vector<std::unique_ptr<LoadedMod>> g_Mods;
 static std::mutex g_LogMutex;
 
 static bool g_MenuOpen = false;
