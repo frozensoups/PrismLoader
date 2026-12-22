@@ -42,3 +42,10 @@ add_library(PrismLoader SHARED
     src/main.cpp
     src/proxy.def
 )
+
+set_target_properties(PrismLoader PROPERTIES OUTPUT_NAME "version")
+target_include_directories(PrismLoader PRIVATE 
+    src 
+    "${sol2_SOURCE_DIR}/include"
+)
+target_link_libraries(PrismLoader PRIVATE minhook nlohmann_json::nlohmann_json sol2::sol2 lua miniz winhttp)
