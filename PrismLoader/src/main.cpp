@@ -101,86 +101,48 @@ bool UnpackPrsm(const fs::path& prsmFile, const fs::path& destDir) {
     return true;
 }
 
-// --- 3. API ДЛЯ LUA И ЗАГРУЗКА МОДОВ ---
-void LoadSingleModFromDir(const fs::path& modDir) {
-    fs::path manifestPath = modDir / "mod.json";
-    if (!fs::exists(manifestPath)) return;
+// --- 3. КОНФИГ И POLLINATIONS.AI HTTP ЗАПРОС ---
+struct AiConfig {
+    std::wstring host = L"gen.pollinations.ai";
+    std::wstring path = L"/v1/chat/completions";
+    std::string model = "openai/gpt-5.4-nano";
+    std::string apiKey = "";
+};
 
-    try {
-        std::ifstream f(manifestPath);
-        json manifest = json::parse(f);
-        std::string modName = manifest.value("name", modDir.filename().string());
-        std::string entryFile = manifest.value("entry", "main.lua");
-        fs::path scriptPath = modDir / entryFile;
-        if (!fs::exists(scriptPath)) return;
+static char g_ApiKeyBuf[256] = "";
 
-        LoadedMod mod;
-        mod.name = modName;
-        mod.lua = std::make_unique<sol::state>();
-        mod.lua->open_libraries(sol::lib::base, sol::lib::math, sol::lib::string, sol::lib::table, sol::lib::os);
-
-        auto prism = mod.lua->create_named_table("prism");
-        prism.set_function("log", [modName](const std::string& msg) {
-            std::cout << "[" << modName << "] " << msg << "\n";
-        });
-        prism.set_function("notify", [modName](const std::string& title, const std::string& text) {
-            std::cout << "[NOTIFY | " << modName << "] " << title << ": " << text << "\n";
-        });
-        prism.set_function("on_key", [&mod](int vkCode, sol::protected_function cb) {
-            mod.keyCallbacks.emplace_back(vkCode, cb);
-        });
-        prism.set_function("on_tick", [&mod](sol::protected_function cb) {
-            mod.tickCallbacks.push_back(cb);
-        });
-        prism.set_function("get_base_addr", []() -> uintptr_t {
-            return (uintptr_t)GetModuleHandleA(nullptr);
-        });
-        prism.set_function("read_float", [](uintptr_t addr) -> float {
-            return addr ? *reinterpret_cast<float*>(addr) : 0.0f;
-        });
-        prism.set_function("write_float", [](uintptr_t addr, float val) {
-            if (!addr) return;
-            DWORD oldProtect;
-            VirtualProtect((void*)addr, sizeof(float), PAGE_EXECUTE_READWRITE, &oldProtect);
-            *reinterpret_cast<float*>(addr) = val;
-            VirtualProtect((void*)addr, sizeof(float), oldProtect, &oldProtect);
-        });
-
-        auto res = mod.lua->script_file(scriptPath.string());
-        if (!res.valid()) {
-            sol::error err = res;
-            std::cerr << "[PrismLoader] Lua error in " << modName << ": " << err.what() << "\n";
-            return;
-        }
-
-        g_Mods.push_back(std::move(mod));
-        std::cout << "[PrismLoader] Loaded mod: " << modName << "\n";
-    } catch (const std::exception& e) {
-        std::cerr << "[PrismLoader] Error loading mod: " << e.what() << "\n";
-    }
+void SaveAiConfig(const AiConfig& cfg) {
+    fs::create_directories("prism");
+    std::string h(cfg.host.begin(), cfg.host.end());
+    std::string p(cfg.path.begin(), cfg.path.end());
+    json j = {
+        {"ai_host", h},
+        {"ai_path", p},
+        {"ai_model", cfg.model},
+        {"api_key", cfg.apiKey}
+    };
+    std::ofstream("prism/config.json") << j.dump(4);
 }
 
-void ReloadAllMods() {
-    std::lock_guard<std::mutex> lock(g_ModsMutex);
-    g_Mods.clear();
-
-    fs::path modsDir = "prism/mods";
-    fs::path cacheDir = "prism/cache";
-    fs::create_directories(modsDir);
-    if (fs::exists(cacheDir)) fs::remove_all(cacheDir);
-    fs::create_directories(cacheDir);
-
-    for (const auto& entry : fs::directory_iterator(modsDir)) {
-        if (entry.is_directory()) {
-            LoadSingleModFromDir(entry.path());
-        } else if (entry.is_regular_file() && entry.path().extension() == ".prsm") {
-            fs::path unpacked = cacheDir / entry.path().stem();
-            if (UnpackPrsm(entry.path(), unpacked)) {
-                LoadSingleModFromDir(unpacked);
-            }
-        }
+AiConfig LoadAiConfig() {
+    AiConfig cfg;
+    fs::path cfgPath = "prism/config.json";
+    if (!fs::exists(cfgPath)) {
+        SaveAiConfig(cfg);
+        return cfg;
     }
-    std::cout << "[PrismLoader] Total active mods: " << g_Mods.size() << "\n";
+    try {
+        std::ifstream f(cfgPath);
+        json j = json::parse(f);
+        std::string h = j.value("ai_host", "gen.pollinations.ai");
+        std::string p = j.value("ai_path", "/v1/chat/completions");
+        cfg.host = std::wstring(h.begin(), h.end());
+        cfg.path = std::wstring(p.begin(), p.end());
+        cfg.model = j.value("ai_model", "openai/gpt-5.4-nano");
+        cfg.apiKey = j.value("api_key", "");
+        strncpy_s(g_ApiKeyBuf, cfg.apiKey.c_str(), sizeof(g_ApiKeyBuf) - 1);
+    } catch (...) {}
+    return cfg;
 }
 
 // --- 4. AI MOD BUILDER (ГЕНЕРАЦИЯ .PRSM ПО ПРОМПТУ) ---
