@@ -34,14 +34,11 @@ list(REMOVE_ITEM LUA_SOURCES "${lua_src_SOURCE_DIR}/lua.c" "${lua_src_SOURCE_DIR
 add_library(lua STATIC ${LUA_SOURCES})
 target_include_directories(lua PUBLIC ${lua_src_SOURCE_DIR})
 
+file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/miniz_export.h" "#define MINIZ_EXPORT\n")
 add_library(miniz STATIC "${miniz_src_SOURCE_DIR}/miniz.c")
-target_include_directories(miniz PUBLIC "${miniz_src_SOURCE_DIR}")
+target_include_directories(miniz PUBLIC "${miniz_src_SOURCE_DIR}" "${CMAKE_CURRENT_BINARY_DIR}")
 
 add_library(PrismLoader SHARED
     src/main.cpp
     src/proxy.def
 )
-
-set_target_properties(PrismLoader PROPERTIES OUTPUT_NAME "version")
-target_include_directories(PrismLoader PRIVATE src)
-target_link_libraries(PrismLoader PRIVATE minhook nlohmann_json::nlohmann_json sol2::sol2 lua miniz winhttp)
