@@ -10,6 +10,7 @@
 #include <thread>
 #include <mutex>
 #include <atomic>
+#include <algorithm>
 #include <cstdlib>
 #include <cstring>
 
@@ -71,10 +72,6 @@ struct LoadedMod {
     std::vector<sol::protected_function> tickCallbacks;
     std::vector<std::pair<std::string, sol::protected_function>> uiWindows;
 
-    LoadedMod() = default;
-    LoadedMod(LoadedMod&&) noexcept = default;
-    LoadedMod& operator=(LoadedMod&&) noexcept = default;
-
     ~LoadedMod() {
         keyCallbacks.clear();
         tickCallbacks.clear();
@@ -83,9 +80,9 @@ struct LoadedMod {
     }
 };
 
-static std::vector<LoadedMod> g_Mods;
-static std::mutex g_ModsMutex;
 static std::vector<std::unique_ptr<LoadedMod>> g_Mods;
+static std::mutex g_ModsMutex;
+static std::vector<std::string> g_Logs;
 static std::mutex g_LogMutex;
 
 static bool g_MenuOpen = false;
@@ -160,22 +157,6 @@ AiConfig LoadAiConfig() {
         std::memset(g_ApiKeyBuf, 0, sizeof(g_ApiKeyBuf));
         size_t copyLen = (std::min)(cfg.apiKey.size(), sizeof(g_ApiKeyBuf) - 1);
         if (copyLen > 0) std::memcpy(g_ApiKeyBuf, cfg.apiKey.data(), copyLen);
-    } catch (...) {
-        SaveAiConfig(cfg);
-    }
-    return cfg;
-}
-    }
-    try {
-        std::ifstream f(cfgPath);
-        json j = json::parse(f);
-        std::string h = j.value("ai_host", "gen.pollinations.ai");
-        std::string p = j.value("ai_path", "/v1/chat/completions");
-        cfg.host = std::wstring(h.begin(), h.end());
-        cfg.path = std::wstring(p.begin(), p.end());
-        cfg.model = j.value("ai_model", "openai-fast");
-        cfg.apiKey = j.value("api_key", "");
-        strncpy_s(g_ApiKeyBuf, cfg.apiKey.c_str(), sizeof(g_ApiKeyBuf) - 1);
     } catch (...) {
         SaveAiConfig(cfg);
     }
@@ -528,16 +509,16 @@ void LoadSingleModFromDir(const fs::path& modDir) {
         fs::path scriptPath = modDir / entryFile;
         if (!fs::exists(scriptPath)) return;
 
-        LoadedMod mod;
-        mod.name = modName;
-        mod.version = manifest.value("version", "1.0.0");
-        mod.description = manifest.value("description", "");
-        mod.lua = std::make_unique<sol::state>();
-        mod.lua->open_libraries(sol::lib::base, sol::lib::math, sol::lib::string, sol::lib::table, sol::lib::os);
+        auto mod = std::make_unique<LoadedMod>();
+        mod->name = modName;
+        mod->version = manifest.value("version", "1.0.0");
+        mod->description = manifest.value("description", "");
+        mod->lua = std::make_unique<sol::state>();
+        mod->lua->open_libraries(sol::lib::base, sol::lib::math, sol::lib::string, sol::lib::table, sol::lib::os);
 
-        RegisterPrismApi(mod);
+        RegisterPrismApi(*mod);
 
-        auto res = mod.lua->script_file(scriptPath.string());
+        auto res = mod->lua->script_file(scriptPath.string());
         if (!res.valid()) {
             sol::error err = res;
             PrismLog("[Error] Lua error in " + modName + ": " + err.what());
@@ -563,7 +544,6 @@ void ReloadAllMods() {
 
     for (const auto& entry : fs::directory_iterator(modsDir)) {
         if (entry.is_directory()) {
-            // Папки _src пропускаем при загрузке, если рядом уже лежит собранный .prsm
             std::string dirName = entry.path().filename().string();
             if (dirName.size() > 4 && dirName.substr(dirName.size() - 4) == "_src") continue;
             LoadSingleModFromDir(entry.path());
@@ -662,9 +642,9 @@ BOOL WINAPI Hooked_wglSwapBuffers(HDC hdc) {
                         ImGui::Separator();
                         std::lock_guard<std::mutex> lock(g_ModsMutex);
                         for (auto& m : g_Mods) {
-                            ImGui::Checkbox(m.name.c_str(), &m.enabled);
+                            ImGui::Checkbox(m->name.c_str(), &m->enabled);
                             ImGui::SameLine();
-                            ImGui::TextDisabled("v%s - %s", m.version.c_str(), m.description.c_str());
+                            ImGui::TextDisabled("v%s - %s", m->version.c_str(), m->description.c_str());
                         }
                         ImGui::EndTabItem();
                     }
@@ -709,8 +689,8 @@ BOOL WINAPI Hooked_wglSwapBuffers(HDC hdc) {
         {
             std::lock_guard<std::mutex> lock(g_ModsMutex);
             for (auto& mod : g_Mods) {
-                if (!mod.enabled) continue;
-                for (auto& [winTitle, renderFn] : mod.uiWindows) {
+                if (!mod->enabled) continue;
+                for (auto& [winTitle, renderFn] : mod->uiWindows) {
                     if (ImGui::Begin(winTitle.c_str())) {
                         auto r = renderFn();
                         if (!r.valid()) { sol::error e = r; PrismLog(std::string("[Mod UI Error] ") + e.what()); }
@@ -748,12 +728,12 @@ DWORD WINAPI MainThread(LPVOID) {
         {
             std::lock_guard<std::mutex> lock(g_ModsMutex);
             for (auto& mod : g_Mods) {
-                if (!mod.enabled) continue;
-                for (auto& cb : mod.tickCallbacks) {
+                if (!mod->enabled) continue;
+                for (auto& cb : mod->tickCallbacks) {
                     auto r = cb();
                     if (!r.valid()) { sol::error e = r; PrismLog(std::string("[Tick Error] ") + e.what()); }
                 }
-                for (auto& [vk, cb] : mod.keyCallbacks) {
+                for (auto& [vk, cb] : mod->keyCallbacks) {
                     bool down = (GetAsyncKeyState(vk) & 0x8000) != 0;
                     if (down && !prevKeyState[vk]) {
                         auto r = cb();
