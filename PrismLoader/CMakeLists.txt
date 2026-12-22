@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(PrismLoader VERSION 0.2.0 LANGUAGES C CXX)
+project(PrismLoader VERSION 0.3.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -17,8 +17,9 @@ FetchContent_Declare(json GIT_REPOSITORY "${GH}/nlohmann/json.git" GIT_TAG v3.11
 FetchContent_Declare(sol2 GIT_REPOSITORY "${GH}/ThePhD/sol2.git" GIT_TAG v3.3.0)
 FetchContent_Declare(lua_src GIT_REPOSITORY "${GH}/lua/lua.git" GIT_TAG v5.4.6)
 FetchContent_Declare(miniz_src GIT_REPOSITORY "${GH}/richgel999/miniz.git" GIT_TAG 3.0.2 SOURCE_SUBDIR non_existent_dir)
+FetchContent_Declare(imgui_src GIT_REPOSITORY "${GH}/ocornut/imgui.git" GIT_TAG v1.91.6 SOURCE_SUBDIR non_existent_dir)
 
-FetchContent_MakeAvailable(minhook_src json sol2 lua_src miniz_src)
+FetchContent_MakeAvailable(minhook_src json sol2 lua_src miniz_src imgui_src)
 
 add_library(minhook STATIC
     "${minhook_src_SOURCE_DIR}/src/buffer.c"
@@ -43,6 +44,16 @@ add_library(miniz STATIC
 )
 target_include_directories(miniz PUBLIC "${miniz_src_SOURCE_DIR}" "${CMAKE_CURRENT_BINARY_DIR}")
 
+add_library(imgui STATIC
+    "${imgui_src_SOURCE_DIR}/imgui.cpp"
+    "${imgui_src_SOURCE_DIR}/imgui_draw.cpp"
+    "${imgui_src_SOURCE_DIR}/imgui_tables.cpp"
+    "${imgui_src_SOURCE_DIR}/imgui_widgets.cpp"
+    "${imgui_src_SOURCE_DIR}/backends/imgui_impl_win32.cpp"
+    "${imgui_src_SOURCE_DIR}/backends/imgui_impl_opengl3.cpp"
+)
+target_include_directories(imgui PUBLIC "${imgui_src_SOURCE_DIR}" "${imgui_src_SOURCE_DIR}/backends")
+
 add_library(PrismLoader SHARED
     src/main.cpp
     src/proxy.def
@@ -53,4 +64,4 @@ target_include_directories(PrismLoader PRIVATE
     src 
     "${sol2_SOURCE_DIR}/include"
 )
-target_link_libraries(PrismLoader PRIVATE minhook nlohmann_json::nlohmann_json sol2::sol2 lua miniz winhttp)
+target_link_libraries(PrismLoader PRIVATE minhook nlohmann_json::nlohmann_json sol2::sol2 lua miniz imgui opengl32 winhttp)
