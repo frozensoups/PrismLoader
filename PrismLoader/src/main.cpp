@@ -157,6 +157,24 @@ AiConfig LoadAiConfig() {
         cfg.path = std::wstring(p.begin(), p.end());
         cfg.model = j.value("ai_model", "openai-fast");
         cfg.apiKey = j.value("api_key", "");
+        std::memset(g_ApiKeyBuf, 0, sizeof(g_ApiKeyBuf));
+        size_t copyLen = (std::min)(cfg.apiKey.size(), sizeof(g_ApiKeyBuf) - 1);
+        if (copyLen > 0) std::memcpy(g_ApiKeyBuf, cfg.apiKey.data(), copyLen);
+    } catch (...) {
+        SaveAiConfig(cfg);
+    }
+    return cfg;
+}
+    }
+    try {
+        std::ifstream f(cfgPath);
+        json j = json::parse(f);
+        std::string h = j.value("ai_host", "gen.pollinations.ai");
+        std::string p = j.value("ai_path", "/v1/chat/completions");
+        cfg.host = std::wstring(h.begin(), h.end());
+        cfg.path = std::wstring(p.begin(), p.end());
+        cfg.model = j.value("ai_model", "openai-fast");
+        cfg.apiKey = j.value("api_key", "");
         strncpy_s(g_ApiKeyBuf, cfg.apiKey.c_str(), sizeof(g_ApiKeyBuf) - 1);
     } catch (...) {
         SaveAiConfig(cfg);
