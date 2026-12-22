@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(PrismLoader VERSION 0.1.0 LANGUAGES C CXX)
+project(PrismLoader VERSION 0.2.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -8,34 +8,18 @@ include(FetchContent)
 
 set(JSON_BuildTests OFF CACHE INTERNAL "")
 set(SOL2_BUILD_LUA OFF CACHE INTERNAL "")
+set(BUILD_EXAMPLES OFF CACHE INTERNAL "")
+set(BUILD_TESTS OFF CACHE INTERNAL "")
 
 set(GH "https://github.com")
 
-FetchContent_Declare(
-    minhook_src
-    GIT_REPOSITORY "${GH}/TsudaKageyu/minhook.git"
-    GIT_TAG        v1.3.3
-)
+FetchContent_Declare(minhook_src GIT_REPOSITORY "${GH}/TsudaKageyu/minhook.git" GIT_TAG v1.3.3)
+FetchContent_Declare(json GIT_REPOSITORY "${GH}/nlohmann/json.git" GIT_TAG v3.11.3)
+FetchContent_Declare(sol2 GIT_REPOSITORY "${GH}/ThePhD/sol2.git" GIT_TAG v3.3.0)
+FetchContent_Declare(lua_src GIT_REPOSITORY "${GH}/lua/lua.git" GIT_TAG v5.4.6)
+FetchContent_Declare(miniz_src GIT_REPOSITORY "${GH}/richgel999/miniz.git" GIT_TAG 3.0.2)
 
-FetchContent_Declare(
-    json
-    GIT_REPOSITORY "${GH}/nlohmann/json.git"
-    GIT_TAG        v3.11.3
-)
-
-FetchContent_Declare(
-    sol2
-    GIT_REPOSITORY "${GH}/ThePhD/sol2.git"
-    GIT_TAG        v3.3.0
-)
-
-FetchContent_Declare(
-    lua_src
-    GIT_REPOSITORY "${GH}/lua/lua.git"
-    GIT_TAG        v5.4.6
-)
-
-FetchContent_MakeAvailable(minhook_src json sol2 lua_src)
+FetchContent_MakeAvailable(minhook_src json sol2 lua_src miniz_src)
 
 add_library(minhook STATIC
     "${minhook_src_SOURCE_DIR}/src/buffer.c"
@@ -47,26 +31,18 @@ add_library(minhook STATIC
 target_include_directories(minhook PUBLIC "${minhook_src_SOURCE_DIR}/include")
 
 file(GLOB LUA_SOURCES "${lua_src_SOURCE_DIR}/*.c")
-list(REMOVE_ITEM LUA_SOURCES 
-    "${lua_src_SOURCE_DIR}/lua.c" 
-    "${lua_src_SOURCE_DIR}/luac.c"
-    "${lua_src_SOURCE_DIR}/onelua.c"
-)
+list(REMOVE_ITEM LUA_SOURCES "${lua_src_SOURCE_DIR}/lua.c" "${lua_src_SOURCE_DIR}/luac.c" "${lua_src_SOURCE_DIR}/onelua.c")
 add_library(lua STATIC ${LUA_SOURCES})
 target_include_directories(lua PUBLIC ${lua_src_SOURCE_DIR})
+
+add_library(miniz STATIC "${miniz_src_SOURCE_DIR}/miniz.c")
+target_include_directories(miniz PUBLIC "${miniz_src_SOURCE_DIR}")
 
 add_library(PrismLoader SHARED
     src/main.cpp
     src/proxy.def
 )
 
-set_target_properties(PrismLoader PROPERTIES OUTPUT_NAME "XInput9_1_0")
-
+set_target_properties(PrismLoader PROPERTIES OUTPUT_NAME "version")
 target_include_directories(PrismLoader PRIVATE src)
-
-target_link_libraries(PrismLoader PRIVATE 
-    minhook 
-    nlohmann_json::nlohmann_json 
-    sol2::sol2 
-    lua
-)
+target_link_libraries(PrismLoader PRIVATE minhook nlohmann_json::nlohmann_json sol2::sol2 lua miniz winhttp)
