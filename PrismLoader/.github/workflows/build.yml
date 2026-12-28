@@ -25,3 +25,4 @@ jobs:
       with:
         name: PrismLoader-GD-${{ matrix.gd_version }}
         path: build/Release/XInput9_1_0.dll
+
