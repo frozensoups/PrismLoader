@@ -8,15 +8,13 @@
 #include <unordered_map>
 #include <MinHook.h>
 
-#pragma comment(linker, "/export:GetFileVersionInfoA=C:\\Windows\\System32\\version.GetFileVersionInfoA,@1")
-#pragma comment(linker, "/export:GetFileVersionInfoSizeA=C:\\Windows\\System32\\version.GetFileVersionInfoSizeA,@2")
-#pragma comment(linker, "/export:GetFileVersionInfoW=C:\\Windows\\System32\\version.GetFileVersionInfoW,@3")
-#pragma comment(linker, "/export:GetFileVersionInfoSizeW=C:\\Windows\\System32\\version.GetFileVersionInfoSizeW,@4")
-#pragma comment(linker, "/export:VerQueryValueA=C:\\Windows\\System32\\version.VerQueryValueA,@5")
-#pragma comment(linker, "/export:VerQueryValueW=C:\\Windows\\System32\\version.VerQueryValueW,@6")
+// Проксируем функции геймпада в системную XInput9_1_0.dll Windows
+#pragma comment(linker, "/export:XInputGetState=C:\\Windows\\System32\\XInput9_1_0.XInputGetState,@1")
+#pragma comment(linker, "/export:XInputSetState=C:\\Windows\\System32\\XInput9_1_0.XInputSetState,@2")
+#pragma comment(linker, "/export:XInputGetCapabilities=C:\\Windows\\System32\\XInput9_1_0.XInputGetCapabilities,@3")
 
 #ifndef GD_TARGET_VERSION
-#define GD_TARGET_VERSION "2.2091"
+#define GD_TARGET_VERSION "2.2084"
 #endif
 
 namespace fs = std::filesystem;
@@ -120,7 +118,6 @@ void InjectNativeButtonToScene(void* scene) {
         p_setTouchPriority(menu, -512);
     }
 
-    // Ставим кнопку вверху слева правее кнопки X (чтобы не перекрывалась)
     CCPoint pos = { 115.0f, 302.0f };
     p_setPosition(menu, pos);
 
@@ -163,7 +160,6 @@ bool InitCocosHooks() {
         Log("[PrismLoader] Hooked replaceScene!");
     }
 
-    // Ждем 1.5 секунды, пока появится первая сцена MenuLayer, и сразу добавляем кнопку туда
     Sleep(1500);
     if (p_sharedDirector && p_getRunningScene) {
         void* director = p_sharedDirector();
@@ -259,7 +255,6 @@ DWORD WINAPI MainThread(LPVOID lpReserved) {
     LoadAllPrismMods();
     InitCocosHooks();
 
-    // Фоновый слушатель клавиши Tab для открытия меню PrismLoader в любой момент
     while (true) {
         if (GetAsyncKeyState(VK_TAB) & 1) {
             OpenPrismMenuWindow();
