@@ -61,18 +61,17 @@ list(REMOVE_ITEM LUA_SOURCES
 add_library(lua STATIC ${LUA_SOURCES})
 target_include_directories(lua PUBLIC ${lua_src_SOURCE_DIR})
 
-# Создаем прокси-DLL
+# Создаем прокси-DLL XInput9_1_0
 add_library(PrismLoader SHARED
     src/main.cpp
     src/proxy.def
 )
 
-set_target_properties(PrismLoader PROPERTIES OUTPUT_NAME "version")
+set_target_properties(PrismLoader PROPERTIES OUTPUT_NAME "XInput9_1_0")
 
-
-# Передаем целевую версию GD (2.2084 или 2.2091) в C++ код
+# Передаем целевую версию GD (2.2084 или 2.2091)
 if(NOT DEFINED GD_TARGET_VERSION)
-    set(GD_TARGET_VERSION "2.2091")
+    set(GD_TARGET_VERSION "2.2084")
 endif()
 target_compile_definitions(PrismLoader PRIVATE GD_TARGET_VERSION="${GD_TARGET_VERSION}")
 
