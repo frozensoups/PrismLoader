@@ -6,10 +6,9 @@
 #include <string>
 #include <vector>
 #include <unordered_map>
-#include <algorithm>
 #include <MinHook.h>
 
-// Проксируем системные функции version.dll в настоящую библиотеку Windows
+// Проксируем системные функции version.dll
 #pragma comment(linker, "/export:GetFileVersionInfoA=C:\\Windows\\System32\\version.GetFileVersionInfoA,@1")
 #pragma comment(linker, "/export:GetFileVersionInfoSizeA=C:\\Windows\\System32\\version.GetFileVersionInfoSizeA,@2")
 #pragma comment(linker, "/export:GetFileVersionInfoW=C:\\Windows\\System32\\version.GetFileVersionInfoW,@3")
@@ -29,10 +28,17 @@ struct PrismMod {
     std::string author = "Unknown";
     std::unordered_map<std::string, std::vector<std::string>> actions;
     std::unordered_map<std::string, std::vector<std::string>> events;
-    std::unordered_map<std::string, std::string> variables;
 };
 
 std::vector<PrismMod> g_loadedMods;
+std::ofstream g_logFile;
+
+void Log(const std::string& msg) {
+    if (g_logFile.is_open()) {
+        g_logFile << msg << std::endl;
+        g_logFile.flush();
+    }
+}
 
 std::string Trim(const std::string& str) {
     size_t first = str.find_first_not_of(" \t\r\n");
@@ -49,43 +55,126 @@ std::string ExtractQuotes(const std::string& str) {
     return str.substr(q1 + 1, q2 - q1 - 1);
 }
 
-// Выполнение блока команд языка PrismScript (.prism)
-void ExecuteBlock(PrismMod& mod, const std::vector<std::string>& lines) {
-    for (const auto& rawLine : lines) {
-        std::string line = Trim(rawLine);
-        if (line.empty() || line[0] == '#') continue;
+// =========================================================================
+// Динамическая привязка к libcocos2d.dll (работает на GD 2.2084 и 2.2091)
+// =========================================================================
+struct CCPoint { float x; float y; };
+struct CCSize { float width; float height; };
 
-        if (line.rfind("notify ", 0) == 0) {
-            std::string msg = ExtractQuotes(line.substr(7));
-            std::cout << "[" << mod.name << "] " << msg << "\n";
-        }
-        else if (line.rfind("run ", 0) == 0) {
-            std::string actionName = Trim(line.substr(4));
-            if (mod.actions.count(actionName)) {
-                ExecuteBlock(mod, mod.actions[actionName]);
-            }
-        }
-        else if (line.rfind("set ", 0) == 0) {
-            std::string expr = line.substr(4);
-            size_t eq = expr.find('=');
-            if (eq != std::string::npos) {
-                std::string varName = Trim(expr.substr(0, eq));
-                std::string varVal = Trim(expr.substr(eq + 1));
-                mod.variables[varName] = varVal;
-            }
-        }
-        else if (line.rfind("add button ", 0) == 0) {
-            std::string btnText = ExtractQuotes(line);
-            std::cout << "[" << mod.name << "] Registered UI Button: '" << btnText << "' (TouchPriority: -512)\n";
-        }
-        else if (line.rfind("show window ", 0) == 0) {
-            std::string winName = ExtractQuotes(line);
-            std::cout << "[" << mod.name << "] Opened UI Window: '" << winName << "' (Editor Input Blocked)\n";
-        }
+// Указатели на функции Cocos2d-x
+typedef void* (__cdecl* fn_CCDirector_sharedDirector)();
+typedef void* (__thiscall* fn_CCDirector_getRunningScene)(void* self);
+typedef void (__thiscall* fn_CCDirector_replaceScene)(void* self, void* scene);
+typedef void* (__cdecl* fn_CCLabelBMFont_create)(const char* str, const char* fntFile);
+typedef void* (__cdecl* fn_CCMenuItemLabel_create)(void* label, void* target, void* selector);
+typedef void* (__cdecl* fn_CCMenu_createWithItem)(void* item);
+typedef void (__thiscall* fn_CCNode_addChild)(void* self, void* child, int zOrder);
+typedef void (__thiscall* fn_CCNode_setPosition)(void* self, const CCPoint& pos);
+typedef void (__thiscall* fn_CCLayer_setTouchPriority)(void* self, int priority);
+typedef void* (__thiscall* fn_CCNode_getChildren)(void* self);
+
+fn_CCDirector_sharedDirector p_sharedDirector = nullptr;
+fn_CCDirector_replaceScene p_replaceScene = nullptr;
+fn_CCDirector_replaceScene orig_replaceScene = nullptr;
+fn_CCLabelBMFont_create p_labelCreate = nullptr;
+fn_CCMenuItemLabel_create p_menuItemLabelCreate = nullptr;
+fn_CCMenu_createWithItem p_menuCreateWithItem = nullptr;
+fn_CCNode_addChild p_addChild = nullptr;
+fn_CCNode_setPosition p_setPosition = nullptr;
+fn_CCLayer_setTouchPriority p_setTouchPriority = nullptr;
+
+bool g_buttonInjected = false;
+
+// Обработчик нажатия на кнопку Prism в главном меню
+void __fastcall OnPrismButtonClicked(void* self, void* edx, void* sender) {
+    std::string modList = "PrismLoader v0.3 (GD " + std::string(GD_TARGET_VERSION) + ")\n\n";
+    modList += "Загружено модов (.prism): " + std::to_string(g_loadedMods.size()) + "\n";
+    for (const auto& m : g_loadedMods) {
+        modList += "• " + m.name + " v" + m.version + "\n";
     }
+    MessageBoxA(nullptr, modList.c_str(), "PrismLoader - Менеджер модов", MB_OK | MB_ICONINFORMATION);
 }
 
-// Парсер файла .prism
+// Добавляем нативную кнопку в сцену Cocos2d-x
+void InjectNativeButtonToScene(void* scene) {
+    if (!scene || !p_labelCreate || !p_menuItemLabelCreate || !p_menuCreateWithItem || !p_addChild || !p_setPosition) {
+        return;
+    }
+
+    // Создаем текст кнопки стандартным золотым шрифтом GD (goldFont.fnt)
+    void* label = p_labelCreate("PRISM", "goldFont.fnt");
+    if (!label) {
+        label = p_labelCreate("PRISM", "bigFont.fnt");
+    }
+    if (!label) return;
+
+    // Превращаем текст в кликабельный элемент меню
+    void* callbackPtr = (void*)&OnPrismButtonClicked;
+    void* menuItem = p_menuItemLabelCreate(label, scene, callbackPtr);
+    if (!menuItem) return;
+
+    // Оборачиваем в CCMenu и ставим высокий приоритет касаний (-512), чтобы 100% нажималась
+    void* menu = p_menuCreateWithItem(menuItem);
+    if (!menu) return;
+
+    if (p_setTouchPriority) {
+        p_setTouchPriority(menu, -512);
+    }
+
+    // Размещаем кнопку в левом верхнем углу экрана (x = 55, y = 295 в координатах Cocos2d)
+    CCPoint pos = { 55.0f, 295.0f };
+    p_setPosition(menu, pos);
+
+    // Добавляем меню поверх всех слоев сцены (zOrder = 999)
+    p_addChild(scene, menu, 999);
+    Log("[PrismLoader] Native Cocos2d button 'PRISM' added to scene!");
+}
+
+// Хук переключения сцен игры
+void __fastcall Hooked_replaceScene(void* self, void* edx, void* newScene) {
+    orig_replaceScene(self, newScene);
+    InjectNativeButtonToScene(newScene);
+}
+
+bool InitCocosHooks() {
+    HMODULE hCocos = nullptr;
+    for (int i = 0; i < 50; ++i) {
+        hCocos = GetModuleHandleA("libcocos2d.dll");
+        if (hCocos) break;
+        Sleep(100);
+    }
+
+    if (!hCocos) {
+        Log("[PrismLoader] Error: libcocos2d.dll not found!");
+        return false;
+    }
+
+    // Получаем экспорты из libcocos2d.dll (64-битные манглированные имена MSVC)
+    p_sharedDirector = (fn_CCDirector_sharedDirector)GetProcAddress(hCocos, "?sharedDirector@CCDirector@cocos2d@@SAPEAV12@XZ");
+    p_replaceScene = (fn_CCDirector_replaceScene)GetProcAddress(hCocos, "?replaceScene@CCDirector@cocos2d@@QEAAXPEAVCCScene@2@@Z");
+    p_labelCreate = (fn_CCLabelBMFont_create)GetProcAddress(hCocos, "?create@CCLabelBMFont@cocos2d@@SAPEAV12@PEBD0@Z");
+    p_menuItemLabelCreate = (fn_CCMenuItemLabel_create)GetProcAddress(hCocos, "?create@CCMenuItemLabel@cocos2d@@SAPEAV12@PEAVCCNode@2@PEAVCCObject@2@P832@EAAX1@Z@Z");
+    p_menuCreateWithItem = (fn_CCMenu_createWithItem)GetProcAddress(hCocos, "?createWithItem@CCMenu@cocos2d@@SAPEAV12@PEAVCCMenuItem@2@@Z");
+    p_addChild = (fn_CCNode_addChild)GetProcAddress(hCocos, "?addChild@CCNode@cocos2d@@UEAAXPEAV12@H@Z");
+    p_setPosition = (fn_CCNode_setPosition)GetProcAddress(hCocos, "?setPosition@CCNode@cocos2d@@UEAAXAEBVCCPoint@2@@Z");
+    p_setTouchPriority = (fn_CCLayer_setTouchPriority)GetProcAddress(hCocos, "?setTouchPriority@CCLayer@cocos2d@@UEAAXH@Z");
+
+    if (!p_replaceScene) {
+        Log("[PrismLoader] Error: Could not find CCDirector::replaceScene!");
+        return false;
+    }
+
+    if (MH_CreateHook((LPVOID)p_replaceScene, (LPVOID)&Hooked_replaceScene, (LPVOID*)&orig_replaceScene) == MH_OK) {
+        MH_EnableHook((LPVOID)p_replaceScene);
+        Log("[PrismLoader] Hooked CCDirector::replaceScene successfully!");
+        return true;
+    }
+    return false;
+}
+
+// =========================================================================
+// Загрузчик и парсер модов .prism
+// =========================================================================
 PrismMod ParsePrismFile(const fs::path& filePath) {
     PrismMod mod;
     std::ifstream file(filePath);
@@ -102,13 +191,11 @@ PrismMod ParsePrismFile(const fs::path& filePath) {
         if (!isIndented) {
             if (trimmed.rfind("mod ", 0) == 0) {
                 mod.name = ExtractQuotes(trimmed);
-            }
-            else if (trimmed.rfind("when ", 0) == 0) {
+            } else if (trimmed.rfind("when ", 0) == 0) {
                 currentBlockType = "when";
                 if (trimmed.back() == ':') trimmed.pop_back();
                 currentBlockName = Trim(trimmed.substr(5));
-            }
-            else if (trimmed.rfind("action ", 0) == 0) {
+            } else if (trimmed.rfind("action ", 0) == 0) {
                 currentBlockType = "action";
                 if (trimmed.back() == ':') trimmed.pop_back();
                 currentBlockName = Trim(trimmed.substr(7));
@@ -124,25 +211,13 @@ PrismMod ParsePrismFile(const fs::path& filePath) {
     return mod;
 }
 
-void TriggerEvent(const std::string& eventName) {
-    for (auto& mod : g_loadedMods) {
-        if (mod.events.count(eventName)) {
-            ExecuteBlock(mod, mod.events[eventName]);
-        }
-    }
-}
-
 void CreateExampleMod(const fs::path& modsDir) {
     fs::path demoDir = modsDir / "hello-prism";
     fs::create_directories(demoDir);
     std::ofstream f(demoDir / "main.prism");
     f << "mod \"Hello Prism\" version \"1.0\" author \"PrismLoader\"\n\n"
       << "when open \"MenuLayer\":\n"
-      << "    notify \"PrismLoader успешно запущен в Geometry Dash!\"\n"
-      << "    add button \"Prism Mods\" at (left + 50, bottom + 50) priority -512:\n"
-      << "        on click -> say_hi\n\n"
-      << "action say_hi:\n"
-      << "    notify \"Привет из первого .prism мода!\"\n";
+      << "    notify \"PrismLoader успешно запущен в Geometry Dash!\"\n";
 }
 
 void LoadAllPrismMods() {
@@ -157,37 +232,26 @@ void LoadAllPrismMods() {
             try {
                 PrismMod mod = ParsePrismFile(entry.path());
                 g_loadedMods.push_back(mod);
-                std::cout << "[PrismLoader] Loaded .prism mod: " << mod.name << "\n";
+                Log("[PrismLoader] Loaded .prism mod: " + mod.name);
             } catch (const std::exception& e) {
-                std::cerr << "[PrismLoader] Error parsing " << entry.path() << ": " << e.what() << "\n";
+                Log(std::string("[PrismLoader] Error parsing mod: ") + e.what());
             }
         }
     }
-
-    TriggerEvent("open \"MenuLayer\"");
-}
-
-void InitConsole() {
-    AllocConsole();
-    FILE* f;
-    freopen_s(&f, "CONOUT$", "w", stdout);
-    freopen_s(&f, "CONERR$", "w", stderr);
-    std::string title = std::string("PrismLoader v0.3 - GD ") + GD_TARGET_VERSION;
-    SetConsoleTitleA(title.c_str());
-    std::cout << "=========================================\n";
-    std::cout << "  PrismLoader v0.3 (Target GD: " << GD_TARGET_VERSION << ")\n";
-    std::cout << "=========================================\n";
 }
 
 DWORD WINAPI MainThread(LPVOID lpReserved) {
-    InitConsole();
+    fs::create_directories("prism");
+    g_logFile.open("prism/prism.log", std::ios::out | std::ios::trunc);
+    Log("PrismLoader v0.3 initialized (Target GD: " + std::string(GD_TARGET_VERSION) + ")");
 
     if (MH_Initialize() != MH_OK) {
-        std::cerr << "[PrismLoader] MinHook init failed!\n";
+        Log("[PrismLoader] MinHook init failed!");
         return 1;
     }
 
     LoadAllPrismMods();
+    InitCocosHooks();
     return 0;
 }
 
@@ -197,6 +261,7 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD ul_reason_for_call, LPVOID lpReserv
         CreateThread(nullptr, 0, MainThread, hModule, 0, nullptr);
     } else if (ul_reason_for_call == DLL_PROCESS_DETACH) {
         MH_Uninitialize();
+        if (g_logFile.is_open()) g_logFile.close();
     }
     return TRUE;
 }
