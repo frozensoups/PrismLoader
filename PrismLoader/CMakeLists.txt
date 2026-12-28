@@ -67,7 +67,8 @@ add_library(PrismLoader SHARED
     src/proxy.def
 )
 
-set_target_properties(PrismLoader PROPERTIES OUTPUT_NAME "XInput9_1_0")
+seset_target_properties(PrismLoader PROPERTIES OUTPUT_NAME "version")
+
 
 # Передаем целевую версию GD (2.2084 или 2.2091) в C++ код
 if(NOT DEFINED GD_TARGET_VERSION)
