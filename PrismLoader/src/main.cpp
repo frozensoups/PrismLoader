@@ -9,10 +9,13 @@
 #include <algorithm>
 #include <MinHook.h>
 
-// Проксируем системные функции XInput в настоящую библиотеку Windows
-#pragma comment(linker, "/export:XInputGetState=C:\\Windows\\System32\\XInput9_1_0.XInputGetState,@1")
-#pragma comment(linker, "/export:XInputSetState=C:\\Windows\\System32\\XInput9_1_0.XInputSetState,@2")
-#pragma comment(linker, "/export:XInputGetCapabilities=C:\\Windows\\System32\\XInput9_1_0.XInputGetCapabilities,@3")
+// Проксируем системные функции version.dll в настоящую библиотеку Windows
+#pragma comment(linker, "/export:GetFileVersionInfoA=C:\\Windows\\System32\\version.GetFileVersionInfoA,@1")
+#pragma comment(linker, "/export:GetFileVersionInfoSizeA=C:\\Windows\\System32\\version.GetFileVersionInfoSizeA,@2")
+#pragma comment(linker, "/export:GetFileVersionInfoW=C:\\Windows\\System32\\version.GetFileVersionInfoW,@3")
+#pragma comment(linker, "/export:GetFileVersionInfoSizeW=C:\\Windows\\System32\\version.GetFileVersionInfoSizeW,@4")
+#pragma comment(linker, "/export:VerQueryValueA=C:\\Windows\\System32\\version.VerQueryValueA,@5")
+#pragma comment(linker, "/export:VerQueryValueW=C:\\Windows\\System32\\version.VerQueryValueW,@6")
 
 #ifndef GD_TARGET_VERSION
 #define GD_TARGET_VERSION "2.2091"
