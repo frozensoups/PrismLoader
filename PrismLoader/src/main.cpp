@@ -8,7 +8,6 @@
 #include <unordered_map>
 #include <MinHook.h>
 
-// Проксируем системные функции version.dll
 #pragma comment(linker, "/export:GetFileVersionInfoA=C:\\Windows\\System32\\version.GetFileVersionInfoA,@1")
 #pragma comment(linker, "/export:GetFileVersionInfoSizeA=C:\\Windows\\System32\\version.GetFileVersionInfoSizeA,@2")
 #pragma comment(linker, "/export:GetFileVersionInfoW=C:\\Windows\\System32\\version.GetFileVersionInfoW,@3")
@@ -56,12 +55,10 @@ std::string ExtractQuotes(const std::string& str) {
 }
 
 // =========================================================================
-// Динамическая привязка к libcocos2d.dll (работает на GD 2.2084 и 2.2091)
+// Привязка к libcocos2d.dll
 // =========================================================================
 struct CCPoint { float x; float y; };
-struct CCSize { float width; float height; };
 
-// Указатели на функции Cocos2d-x
 typedef void* (__cdecl* fn_CCDirector_sharedDirector)();
 typedef void* (__thiscall* fn_CCDirector_getRunningScene)(void* self);
 typedef void (__thiscall* fn_CCDirector_replaceScene)(void* self, void* scene);
@@ -70,10 +67,11 @@ typedef void* (__cdecl* fn_CCMenuItemLabel_create)(void* label, void* target, vo
 typedef void* (__cdecl* fn_CCMenu_createWithItem)(void* item);
 typedef void (__thiscall* fn_CCNode_addChild)(void* self, void* child, int zOrder);
 typedef void (__thiscall* fn_CCNode_setPosition)(void* self, const CCPoint& pos);
+typedef void (__thiscall* fn_CCNode_setScale)(void* self, float scale);
 typedef void (__thiscall* fn_CCLayer_setTouchPriority)(void* self, int priority);
-typedef void* (__thiscall* fn_CCNode_getChildren)(void* self);
 
 fn_CCDirector_sharedDirector p_sharedDirector = nullptr;
+fn_CCDirector_getRunningScene p_getRunningScene = nullptr;
 fn_CCDirector_replaceScene p_replaceScene = nullptr;
 fn_CCDirector_replaceScene orig_replaceScene = nullptr;
 fn_CCLabelBMFont_create p_labelCreate = nullptr;
@@ -81,39 +79,40 @@ fn_CCMenuItemLabel_create p_menuItemLabelCreate = nullptr;
 fn_CCMenu_createWithItem p_menuCreateWithItem = nullptr;
 fn_CCNode_addChild p_addChild = nullptr;
 fn_CCNode_setPosition p_setPosition = nullptr;
+fn_CCNode_setScale p_setScale = nullptr;
 fn_CCLayer_setTouchPriority p_setTouchPriority = nullptr;
 
-bool g_buttonInjected = false;
-
-// Обработчик нажатия на кнопку Prism в главном меню
-void __fastcall OnPrismButtonClicked(void* self, void* edx, void* sender) {
+void OpenPrismMenuWindow() {
     std::string modList = "PrismLoader v0.3 (GD " + std::string(GD_TARGET_VERSION) + ")\n\n";
     modList += "Загружено модов (.prism): " + std::to_string(g_loadedMods.size()) + "\n";
     for (const auto& m : g_loadedMods) {
         modList += "• " + m.name + " v" + m.version + "\n";
     }
+    modList += "\nГорячая клавиша: Tab";
     MessageBoxA(nullptr, modList.c_str(), "PrismLoader - Менеджер модов", MB_OK | MB_ICONINFORMATION);
 }
 
-// Добавляем нативную кнопку в сцену Cocos2d-x
+void __fastcall OnPrismButtonClicked(void* self, void* edx, void* sender) {
+    OpenPrismMenuWindow();
+}
+
 void InjectNativeButtonToScene(void* scene) {
     if (!scene || !p_labelCreate || !p_menuItemLabelCreate || !p_menuCreateWithItem || !p_addChild || !p_setPosition) {
         return;
     }
 
-    // Создаем текст кнопки стандартным золотым шрифтом GD (goldFont.fnt)
     void* label = p_labelCreate("PRISM", "goldFont.fnt");
-    if (!label) {
-        label = p_labelCreate("PRISM", "bigFont.fnt");
-    }
+    if (!label) label = p_labelCreate("PRISM", "bigFont.fnt");
     if (!label) return;
 
-    // Превращаем текст в кликабельный элемент меню
+    if (p_setScale) {
+        p_setScale(label, 0.75f);
+    }
+
     void* callbackPtr = (void*)&OnPrismButtonClicked;
     void* menuItem = p_menuItemLabelCreate(label, scene, callbackPtr);
     if (!menuItem) return;
 
-    // Оборачиваем в CCMenu и ставим высокий приоритет касаний (-512), чтобы 100% нажималась
     void* menu = p_menuCreateWithItem(menuItem);
     if (!menu) return;
 
@@ -121,16 +120,14 @@ void InjectNativeButtonToScene(void* scene) {
         p_setTouchPriority(menu, -512);
     }
 
-    // Размещаем кнопку в левом верхнем углу экрана (x = 55, y = 295 в координатах Cocos2d)
-    CCPoint pos = { 55.0f, 295.0f };
+    // Ставим кнопку вверху слева правее кнопки X (чтобы не перекрывалась)
+    CCPoint pos = { 115.0f, 302.0f };
     p_setPosition(menu, pos);
 
-    // Добавляем меню поверх всех слоев сцены (zOrder = 999)
-    p_addChild(scene, menu, 999);
-    Log("[PrismLoader] Native Cocos2d button 'PRISM' added to scene!");
+    p_addChild(scene, menu, 9999);
+    Log("[PrismLoader] Injected PRISM button into scene!");
 }
 
-// Хук переключения сцен игры
 void __fastcall Hooked_replaceScene(void* self, void* edx, void* newScene) {
     orig_replaceScene(self, newScene);
     InjectNativeButtonToScene(newScene);
@@ -138,10 +135,10 @@ void __fastcall Hooked_replaceScene(void* self, void* edx, void* newScene) {
 
 bool InitCocosHooks() {
     HMODULE hCocos = nullptr;
-    for (int i = 0; i < 50; ++i) {
+    for (int i = 0; i < 100; ++i) {
         hCocos = GetModuleHandleA("libcocos2d.dll");
         if (hCocos) break;
-        Sleep(100);
+        Sleep(50);
     }
 
     if (!hCocos) {
@@ -149,31 +146,40 @@ bool InitCocosHooks() {
         return false;
     }
 
-    // Получаем экспорты из libcocos2d.dll (64-битные манглированные имена MSVC)
     p_sharedDirector = (fn_CCDirector_sharedDirector)GetProcAddress(hCocos, "?sharedDirector@CCDirector@cocos2d@@SAPEAV12@XZ");
+    p_getRunningScene = (fn_CCDirector_getRunningScene)GetProcAddress(hCocos, "?getRunningScene@CCDirector@cocos2d@@QEAAPEAVCCScene@2@XZ");
     p_replaceScene = (fn_CCDirector_replaceScene)GetProcAddress(hCocos, "?replaceScene@CCDirector@cocos2d@@QEAAXPEAVCCScene@2@@Z");
     p_labelCreate = (fn_CCLabelBMFont_create)GetProcAddress(hCocos, "?create@CCLabelBMFont@cocos2d@@SAPEAV12@PEBD0@Z");
     p_menuItemLabelCreate = (fn_CCMenuItemLabel_create)GetProcAddress(hCocos, "?create@CCMenuItemLabel@cocos2d@@SAPEAV12@PEAVCCNode@2@PEAVCCObject@2@P832@EAAX1@Z@Z");
     p_menuCreateWithItem = (fn_CCMenu_createWithItem)GetProcAddress(hCocos, "?createWithItem@CCMenu@cocos2d@@SAPEAV12@PEAVCCMenuItem@2@@Z");
     p_addChild = (fn_CCNode_addChild)GetProcAddress(hCocos, "?addChild@CCNode@cocos2d@@UEAAXPEAV12@H@Z");
     p_setPosition = (fn_CCNode_setPosition)GetProcAddress(hCocos, "?setPosition@CCNode@cocos2d@@UEAAXAEBVCCPoint@2@@Z");
+    p_setScale = (fn_CCNode_setScale)GetProcAddress(hCocos, "?setScale@CCNode@cocos2d@@UEAAXM@Z");
     p_setTouchPriority = (fn_CCLayer_setTouchPriority)GetProcAddress(hCocos, "?setTouchPriority@CCLayer@cocos2d@@UEAAXH@Z");
 
-    if (!p_replaceScene) {
-        Log("[PrismLoader] Error: Could not find CCDirector::replaceScene!");
-        return false;
+    if (p_replaceScene) {
+        MH_CreateHook((LPVOID)p_replaceScene, (LPVOID)&Hooked_replaceScene, (LPVOID*)&orig_replaceScene);
+        MH_EnableHook((LPVOID)p_replaceScene);
+        Log("[PrismLoader] Hooked replaceScene!");
     }
 
-    if (MH_CreateHook((LPVOID)p_replaceScene, (LPVOID)&Hooked_replaceScene, (LPVOID*)&orig_replaceScene) == MH_OK) {
-        MH_EnableHook((LPVOID)p_replaceScene);
-        Log("[PrismLoader] Hooked CCDirector::replaceScene successfully!");
-        return true;
+    // Ждем 1.5 секунды, пока появится первая сцена MenuLayer, и сразу добавляем кнопку туда
+    Sleep(1500);
+    if (p_sharedDirector && p_getRunningScene) {
+        void* director = p_sharedDirector();
+        if (director) {
+            void* currentScene = p_getRunningScene(director);
+            if (currentScene) {
+                InjectNativeButtonToScene(currentScene);
+            }
+        }
     }
-    return false;
+
+    return true;
 }
 
 // =========================================================================
-// Загрузчик и парсер модов .prism
+// Парсер модов .prism
 // =========================================================================
 PrismMod ParsePrismFile(const fs::path& filePath) {
     PrismMod mod;
@@ -252,6 +258,15 @@ DWORD WINAPI MainThread(LPVOID lpReserved) {
 
     LoadAllPrismMods();
     InitCocosHooks();
+
+    // Фоновый слушатель клавиши Tab для открытия меню PrismLoader в любой момент
+    while (true) {
+        if (GetAsyncKeyState(VK_TAB) & 1) {
+            OpenPrismMenuWindow();
+        }
+        Sleep(100);
+    }
+
     return 0;
 }
 
